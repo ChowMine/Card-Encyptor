@@ -67,6 +67,7 @@
   .btn-go { background: #7b68ee; color: #fff; width: 100%; }
   .btn-back { background: transparent; color: #888; border: 1px solid #333; width: 100%; margin-top: 12px; }
   .btn-back:hover { color: #fff; border-color: #555; }
+  .btn-disabled { opacity: 0.5; pointer-events: none; }
 
   label {
     display: block;
@@ -138,20 +139,45 @@
 
   .result-right { display: flex; align-items: center; }
 
-  .upload-zone {
-    width: 100%;
-    padding: 24px;
-    background: #16213e;
-    border: 2px dashed #2a2a4a;
-    border-radius: 10px;
+  .otp-display {
     text-align: center;
-    color: #888;
-    font-size: 14px;
-    cursor: pointer;
-    transition: border-color 0.2s, color 0.2s;
+    margin-bottom: 16px;
   }
-  .upload-zone:hover { border-color: #e94560; color: #e94560; }
-  .upload-zone.loaded { border-color: #4ecca3; color: #4ecca3; border-style: solid; }
+  .otp-code {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 36px;
+    font-weight: 700;
+    color: #4ecca3;
+    letter-spacing: 8px;
+  }
+  .otp-label {
+    font-size: 12px;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 8px;
+  }
+
+  .otp-input {
+    text-align: center;
+    font-size: 28px;
+    letter-spacing: 10px;
+    font-weight: 700;
+    padding: 16px;
+  }
+
+  .spinner {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border: 2px solid #2a2a4a;
+    border-top-color: #7b68ee;
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
 
   .error {
     color: #e94560;
@@ -172,7 +198,7 @@
   <div id="home" class="screen active">
     <div class="icon">&#128274;</div>
     <h1>Card Encryptor</h1>
-    <p class="subtitle">Encrypt or decrypt card details</p>
+    <p class="subtitle">Encrypt or decrypt card details using OTP</p>
     <div class="btn-row">
       <button class="btn btn-encrypt" onclick="showScreen('encrypt')">ENCRYPT</button>
       <button class="btn btn-decrypt" onclick="showScreen('decrypt')">DECRYPT</button>
@@ -183,7 +209,7 @@
   <div id="encrypt" class="screen">
     <div class="icon">&#128272;</div>
     <h1>Encrypt</h1>
-    <p class="subtitle">Enter card details to generate encrypted codes</p>
+    <p class="subtitle">Enter card details to get an OTP</p>
 
     <label>Card Number (16 digits)</label>
     <input type="text" id="enc-card" placeholder="1234 5678 9012 3456" maxlength="19" oninput="formatCard(this)">
@@ -197,13 +223,17 @@
     <div id="enc-error" class="error"></div>
 
     <div style="margin-top:24px">
-      <button class="btn btn-go" onclick="doEncrypt()">ENCRYPT</button>
+      <button class="btn btn-go" id="enc-btn" onclick="doEncrypt()">ENCRYPT</button>
       <button class="btn btn-back" onclick="showScreen('home')">BACK</button>
     </div>
 
     <div id="enc-result" class="result-box">
-      <p style="text-align:center; color:#4ecca3; margin-bottom:12px;">Key file ready!</p>
-      <button class="btn btn-go" id="download-key-btn" onclick="downloadKey()" style="background:#4ecca3; color:#1a1a2e;">DOWNLOAD KEY</button>
+      <div class="otp-display">
+        <div class="otp-label">Your OTP</div>
+        <div class="otp-code" id="enc-otp"></div>
+      </div>
+      <button class="btn btn-go" style="background:#4ecca3; color:#1a1a2e;" onclick="copyOtp()">COPY OTP</button>
+      <p style="text-align:center; color:#888; font-size:12px; margin-top:12px;">Share this OTP to allow decryption</p>
     </div>
   </div>
 
@@ -211,17 +241,15 @@
   <div id="decrypt" class="screen">
     <div class="icon">&#128275;</div>
     <h1>Decrypt</h1>
-    <p class="subtitle">Enter encrypted codes to reveal card details</p>
+    <p class="subtitle">Enter the 6-digit OTP to reveal card details</p>
 
-    <label>Upload Key File</label>
-    <div class="upload-zone" id="upload-zone" onclick="document.getElementById('key-file-input').click()">
-      <span id="upload-text">Tap to select .key file</span>
-      <input type="file" id="key-file-input" accept=".key" style="display:none" onchange="handleKeyFile(this)">
-    </div>
+    <label>Enter OTP</label>
+    <input type="text" id="dec-otp" class="otp-input" placeholder="------" maxlength="6" oninput="this.value=this.value.replace(/\D/g,'')">
 
     <div id="dec-error" class="error"></div>
 
     <div style="margin-top:24px">
+      <button class="btn btn-go btn-decrypt" id="dec-btn" onclick="doDecrypt()">DECRYPT</button>
       <button class="btn btn-back" onclick="showScreen('home')">BACK</button>
     </div>
 
@@ -243,7 +271,28 @@
 
 </div>
 
+<!-- Firebase SDK -->
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+
 <script>
+  // ==============================================
+  // FIREBASE CONFIG - REPLACE WITH YOUR OWN VALUES
+  // ==============================================
+  const firebaseConfig = {
+    apiKey: "AIzaSyDt9GNgkFh_PSmmDzeT1_qJGsvEX8Xh9Fs",
+    authDomain: "card-encryptor.firebaseapp.com",
+    databaseURL: "https://card-encryptor-default-rtdb.firebaseio.com",
+    // Note: DB URL confirmed from Firebase console
+    projectId: "card-encryptor",
+    storageBucket: "card-encryptor.firebasestorage.app",
+    messagingSenderId: "848271828239",
+    appId: "1:848271828239:web:6751a88c815462e55c4a7a"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+
   // --- Copy to clipboard ---
   function copyText(id, btn) {
     let text = document.getElementById(id).textContent;
@@ -254,11 +303,19 @@
     });
   }
 
+  function copyOtp() {
+    let otp = document.getElementById('enc-otp').textContent;
+    let btn = event.target;
+    navigator.clipboard.writeText(otp).then(() => {
+      btn.textContent = 'COPIED!';
+      setTimeout(() => { btn.textContent = 'COPY OTP'; }, 1500);
+    });
+  }
+
   // --- Navigation ---
   function showScreen(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     document.getElementById(id).classList.add('active');
-    // Clear results and errors
     document.querySelectorAll('.result-box').forEach(r => r.classList.remove('visible'));
     document.querySelectorAll('.error').forEach(e => { e.textContent = ''; e.classList.remove('visible'); });
   }
@@ -270,11 +327,6 @@
   }
 
   // --- Encryption logic ---
-  // Uses a key-based digit substitution + shuffle.
-  // Each digit is shifted by a position-dependent offset derived from a fixed key,
-  // then the result is encoded as uppercase letters (A=0 .. J=9) with a random
-  // prefix/suffix salt character to obscure length patterns.
-
   const KEY = [7, 3, 9, 1, 5, 8, 2, 6, 4, 0, 3, 7, 1, 9, 5, 8];
 
   function encryptDigits(digits) {
@@ -284,29 +336,24 @@
       let offset = KEY[i % KEY.length];
       shifted += (d + offset) % 10;
     }
-    // Convert digits to letters A-J
     let letters = '';
     for (let ch of shifted) {
       letters += String.fromCharCode(65 + parseInt(ch, 10));
     }
-    // Add salt: random letter K-Z at start and end
     let s1 = String.fromCharCode(75 + Math.floor(Math.random() * 12));
     let s2 = String.fromCharCode(75 + Math.floor(Math.random() * 12));
     return s1 + letters + s2;
   }
 
   function decryptCode(code) {
-    // Strip salt (first and last character)
     if (code.length < 3) return null;
     let inner = code.substring(1, code.length - 1);
-    // Convert letters back to shifted digits
     let shifted = '';
     for (let ch of inner) {
       let val = ch.charCodeAt(0) - 65;
       if (val < 0 || val > 9) return null;
       shifted += val;
     }
-    // Reverse the shift
     let original = '';
     for (let i = 0; i < shifted.length; i++) {
       let d = parseInt(shifted[i], 10);
@@ -316,6 +363,11 @@
     return original;
   }
 
+  // --- Generate 6-digit OTP ---
+  function generateOTP() {
+    return String(Math.floor(100000 + Math.random() * 900000));
+  }
+
   // --- Actions ---
   function showError(id, msg) {
     let el = document.getElementById(id);
@@ -323,9 +375,19 @@
     el.classList.add('visible');
   }
 
-  let lastKeyData = null;
+  function setLoading(btnId, loading) {
+    let btn = document.getElementById(btnId);
+    if (loading) {
+      btn.dataset.origText = btn.textContent;
+      btn.innerHTML = '<span class="spinner"></span> Please wait...';
+      btn.classList.add('btn-disabled');
+    } else {
+      btn.textContent = btn.dataset.origText;
+      btn.classList.remove('btn-disabled');
+    }
+  }
 
-  function doEncrypt() {
+  async function doEncrypt() {
     let card = document.getElementById('enc-card').value.replace(/\s/g, '');
     let exp = document.getElementById('enc-exp').value.trim();
     let cvv = document.getElementById('enc-cvv').value.trim();
@@ -335,59 +397,73 @@
     if (!/^\d{3}$/.test(cvv)) return showError('enc-error', 'CVV must be exactly 3 digits.');
 
     document.getElementById('enc-error').classList.remove('visible');
+    setLoading('enc-btn', true);
 
-    lastKeyData = {
-      card: encryptDigits(card),
-      exp: encryptDigits(exp),
-      cvv: encryptDigits(cvv)
-    };
-    document.getElementById('enc-result').classList.add('visible');
-  }
+    try {
+      let encData = {
+        card: encryptDigits(card),
+        exp: encryptDigits(exp),
+        cvv: encryptDigits(cvv),
+        timestamp: Date.now()
+      };
 
-  function downloadKey() {
-    if (!lastKeyData) return;
-    let blob = new Blob([JSON.stringify(lastKeyData)], { type: 'application/json' });
-    let url = URL.createObjectURL(blob);
-    let a = document.createElement('a');
-    a.href = url;
-    a.download = 'card-key.key';
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  function handleKeyFile(input) {
-    let file = input.files[0];
-    if (!file) return;
-
-    document.getElementById('upload-text').textContent = file.name;
-    document.getElementById('upload-zone').classList.add('loaded');
-
-    let reader = new FileReader();
-    reader.onload = function(e) {
-      try {
-        let data = JSON.parse(e.target.result);
-        if (!data.card || !data.exp || !data.cvv) throw 'missing';
-
-        let dCard = decryptCode(data.card.toUpperCase());
-        let dExp = decryptCode(data.exp.toUpperCase());
-        let dCvv = decryptCode(data.cvv.toUpperCase());
-
-        if (!dCard || dCard.length !== 16) throw 'bad card';
-        if (!dExp || dExp.length !== 4) throw 'bad exp';
-        if (!dCvv || dCvv.length !== 3) throw 'bad cvv';
-
-        document.getElementById('dec-error').classList.remove('visible');
-        document.getElementById('dec-out-card').textContent = dCard.replace(/(.{4})/g, '$1 ').trim();
-        document.getElementById('dec-out-exp').textContent = dExp;
-        document.getElementById('dec-out-cvv').textContent = dCvv;
-        document.getElementById('dec-result').classList.add('visible');
-      } catch (err) {
-        showError('dec-error', 'Invalid key file. Please upload a valid .key file.');
-        document.getElementById('dec-result').classList.remove('visible');
+      // Generate unique OTP
+      let otp = generateOTP();
+      let snapshot = await db.ref('keys/' + otp).once('value');
+      while (snapshot.exists()) {
+        otp = generateOTP();
+        snapshot = await db.ref('keys/' + otp).once('value');
       }
-    };
-    reader.readAsText(file);
-    input.value = '';
+
+      // Store in Firebase
+      await db.ref('keys/' + otp).set(encData);
+
+      document.getElementById('enc-otp').textContent = otp;
+      document.getElementById('enc-result').classList.add('visible');
+    } catch (err) {
+      showError('enc-error', 'Failed to save. Check your internet connection.');
+      console.error(err);
+    }
+
+    setLoading('enc-btn', false);
+  }
+
+  async function doDecrypt() {
+    let otp = document.getElementById('dec-otp').value.trim();
+
+    if (!/^\d{6}$/.test(otp)) return showError('dec-error', 'OTP must be exactly 6 digits.');
+
+    document.getElementById('dec-error').classList.remove('visible');
+    setLoading('dec-btn', true);
+
+    try {
+      let snapshot = await db.ref('keys/' + otp).once('value');
+
+      if (!snapshot.exists()) {
+        showError('dec-error', 'Invalid OTP. No data found.');
+        setLoading('dec-btn', false);
+        return;
+      }
+
+      let data = snapshot.val();
+      let dCard = decryptCode(data.card);
+      let dExp = decryptCode(data.exp);
+      let dCvv = decryptCode(data.cvv);
+
+      if (!dCard || dCard.length !== 16) throw 'bad card';
+      if (!dExp || dExp.length !== 4) throw 'bad exp';
+      if (!dCvv || dCvv.length !== 3) throw 'bad cvv';
+
+      document.getElementById('dec-out-card').textContent = dCard.replace(/(.{4})/g, '$1 ').trim();
+      document.getElementById('dec-out-exp').textContent = dExp;
+      document.getElementById('dec-out-cvv').textContent = dCvv;
+      document.getElementById('dec-result').classList.add('visible');
+    } catch (err) {
+      showError('dec-error', 'Failed to decrypt. Check your connection or OTP.');
+      console.error(err);
+    }
+
+    setLoading('dec-btn', false);
   }
 
   // --- Register Service Worker for PWA ---
