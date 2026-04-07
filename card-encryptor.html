@@ -138,6 +138,21 @@
 
   .result-right { display: flex; align-items: center; }
 
+  .upload-zone {
+    width: 100%;
+    padding: 24px;
+    background: #16213e;
+    border: 2px dashed #2a2a4a;
+    border-radius: 10px;
+    text-align: center;
+    color: #888;
+    font-size: 14px;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s;
+  }
+  .upload-zone:hover { border-color: #e94560; color: #e94560; }
+  .upload-zone.loaded { border-color: #4ecca3; color: #4ecca3; border-style: solid; }
+
   .error {
     color: #e94560;
     font-size: 13px;
@@ -187,18 +202,8 @@
     </div>
 
     <div id="enc-result" class="result-box">
-      <div class="result-item">
-        <span class="result-label">Card Code</span>
-        <span class="result-right"><span class="result-value" id="enc-out-card"></span><button class="copy-btn" onclick="copyText('enc-out-card', this)">Copy</button></span>
-      </div>
-      <div class="result-item">
-        <span class="result-label">Expiry Code</span>
-        <span class="result-right"><span class="result-value" id="enc-out-exp"></span><button class="copy-btn" onclick="copyText('enc-out-exp', this)">Copy</button></span>
-      </div>
-      <div class="result-item">
-        <span class="result-label">CVV Code</span>
-        <span class="result-right"><span class="result-value" id="enc-out-cvv"></span><button class="copy-btn" onclick="copyText('enc-out-cvv', this)">Copy</button></span>
-      </div>
+      <p style="text-align:center; color:#4ecca3; margin-bottom:12px;">Key file ready!</p>
+      <button class="btn btn-go" id="download-key-btn" onclick="downloadKey()" style="background:#4ecca3; color:#1a1a2e;">DOWNLOAD KEY</button>
     </div>
   </div>
 
@@ -208,19 +213,15 @@
     <h1>Decrypt</h1>
     <p class="subtitle">Enter encrypted codes to reveal card details</p>
 
-    <label>Encrypted Card Code</label>
-    <input type="text" id="dec-card" placeholder="Paste encrypted card code">
-
-    <label>Encrypted Expiry Code</label>
-    <input type="text" id="dec-exp" placeholder="Paste encrypted expiry code">
-
-    <label>Encrypted CVV Code</label>
-    <input type="text" id="dec-cvv" placeholder="Paste encrypted CVV code">
+    <label>Upload Key File</label>
+    <div class="upload-zone" id="upload-zone" onclick="document.getElementById('key-file-input').click()">
+      <span id="upload-text">Tap to select .key file</span>
+      <input type="file" id="key-file-input" accept=".key" style="display:none" onchange="handleKeyFile(this)">
+    </div>
 
     <div id="dec-error" class="error"></div>
 
     <div style="margin-top:24px">
-      <button class="btn btn-go btn-decrypt" onclick="doDecrypt()">DECRYPT</button>
       <button class="btn btn-back" onclick="showScreen('home')">BACK</button>
     </div>
 
@@ -322,6 +323,8 @@
     el.classList.add('visible');
   }
 
+  let lastKeyData = null;
+
   function doEncrypt() {
     let card = document.getElementById('enc-card').value.replace(/\s/g, '');
     let exp = document.getElementById('enc-exp').value.trim();
@@ -333,33 +336,58 @@
 
     document.getElementById('enc-error').classList.remove('visible');
 
-    document.getElementById('enc-out-card').textContent = encryptDigits(card);
-    document.getElementById('enc-out-exp').textContent = encryptDigits(exp);
-    document.getElementById('enc-out-cvv').textContent = encryptDigits(cvv);
+    lastKeyData = {
+      card: encryptDigits(card),
+      exp: encryptDigits(exp),
+      cvv: encryptDigits(cvv)
+    };
     document.getElementById('enc-result').classList.add('visible');
   }
 
-  function doDecrypt() {
-    let card = document.getElementById('dec-card').value.trim().toUpperCase();
-    let exp = document.getElementById('dec-exp').value.trim().toUpperCase();
-    let cvv = document.getElementById('dec-cvv').value.trim().toUpperCase();
+  function downloadKey() {
+    if (!lastKeyData) return;
+    let blob = new Blob([JSON.stringify(lastKeyData)], { type: 'application/json' });
+    let url = URL.createObjectURL(blob);
+    let a = document.createElement('a');
+    a.href = url;
+    a.download = 'card-key.key';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
-    if (!card || !exp || !cvv) return showError('dec-error', 'All three fields are required.');
+  function handleKeyFile(input) {
+    let file = input.files[0];
+    if (!file) return;
 
-    let dCard = decryptCode(card);
-    let dExp = decryptCode(exp);
-    let dCvv = decryptCode(cvv);
+    document.getElementById('upload-text').textContent = file.name;
+    document.getElementById('upload-zone').classList.add('loaded');
 
-    if (!dCard || dCard.length !== 16) return showError('dec-error', 'Invalid encrypted card code.');
-    if (!dExp || dExp.length !== 4) return showError('dec-error', 'Invalid encrypted expiry code.');
-    if (!dCvv || dCvv.length !== 3) return showError('dec-error', 'Invalid encrypted CVV code.');
+    let reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        let data = JSON.parse(e.target.result);
+        if (!data.card || !data.exp || !data.cvv) throw 'missing';
 
-    document.getElementById('dec-error').classList.remove('visible');
+        let dCard = decryptCode(data.card.toUpperCase());
+        let dExp = decryptCode(data.exp.toUpperCase());
+        let dCvv = decryptCode(data.cvv.toUpperCase());
 
-    document.getElementById('dec-out-card').textContent = dCard.replace(/(.{4})/g, '$1 ').trim();
-    document.getElementById('dec-out-exp').textContent = dExp;
-    document.getElementById('dec-out-cvv').textContent = dCvv;
-    document.getElementById('dec-result').classList.add('visible');
+        if (!dCard || dCard.length !== 16) throw 'bad card';
+        if (!dExp || dExp.length !== 4) throw 'bad exp';
+        if (!dCvv || dCvv.length !== 3) throw 'bad cvv';
+
+        document.getElementById('dec-error').classList.remove('visible');
+        document.getElementById('dec-out-card').textContent = dCard.replace(/(.{4})/g, '$1 ').trim();
+        document.getElementById('dec-out-exp').textContent = dExp;
+        document.getElementById('dec-out-cvv').textContent = dCvv;
+        document.getElementById('dec-result').classList.add('visible');
+      } catch (err) {
+        showError('dec-error', 'Invalid key file. Please upload a valid .key file.');
+        document.getElementById('dec-result').classList.remove('visible');
+      }
+    };
+    reader.readAsText(file);
+    input.value = '';
   }
 
   // --- Register Service Worker for PWA ---
